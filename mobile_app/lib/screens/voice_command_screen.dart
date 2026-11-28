@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -53,6 +53,7 @@ class _VoiceCommandScreenState extends State<VoiceCommandScreen> {
   bool _initializing = true;
   bool _available = false;
   bool _isListening = false;
+  bool _isToggling = false;
   String _partialText = '';
   String? _feedback;
   Timer? _pollTimer;
@@ -115,32 +116,41 @@ class _VoiceCommandScreenState extends State<VoiceCommandScreen> {
     });
   }
 
+  /// Guards against a second tap on the mic while a previous toggle is still
+  /// being processed, which could double-start listening or leave the
+  /// listening state inconsistent.
   Future<void> _toggleListening() async {
-    if (_isListening) {
-      await _speechService.stopListening();
-      await _finalize();
-      return;
-    }
-    setState(() {
-      _partialText = '';
-      _feedback = null;
-    });
-    final started = await _speechService.startListening(onResult: _onResult);
-    if (!mounted) return;
-    if (!started) {
+    if (_isToggling) return;
+    _isToggling = true;
+    try {
+      if (_isListening) {
+        await _speechService.stopListening();
+        await _finalize();
+        return;
+      }
       setState(() {
-        _available = false;
-        _isListening = false;
+        _partialText = '';
+        _feedback = null;
       });
-      return;
+      final started = await _speechService.startListening(onResult: _onResult);
+      if (!mounted) return;
+      if (!started) {
+        setState(() {
+          _available = false;
+          _isListening = false;
+        });
+        return;
+      }
+      setState(() => _isListening = true);
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(_pollInterval, (_) {
+        // speech_to_text can stop listening on its own (e.g. after a pause)
+        // without notifying this screen directly, so poll for that.
+        if (!_speechService.isListening) _finalize();
+      });
+    } finally {
+      _isToggling = false;
     }
-    setState(() => _isListening = true);
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(_pollInterval, (_) {
-      // speech_to_text can stop listening on its own (e.g. after a pause)
-      // without notifying this screen directly, so poll for that.
-      if (!_speechService.isListening) _finalize();
-    });
   }
 
   void _onResult(String text) {
@@ -169,11 +179,26 @@ class _VoiceCommandScreenState extends State<VoiceCommandScreen> {
     ).push(MaterialPageRoute(builder: command.builder));
   }
 
+  bool _isWordCharacter(String character) {
+    return RegExp(r'[a-z0-9]').hasMatch(character);
+  }
+
+  /// Whole-word keyword matching so short keywords such as 'dial' do not
+  /// match inside unrelated words (for example 'dialed'). The first
+  /// matching command in the command list wins, as before.
   _VoiceCommand? _match(String text) {
     final normalized = text.toLowerCase().trim();
     for (final command in _commands) {
       for (final keyword in command.keywords) {
-        if (normalized.contains(keyword)) return command;
+        final index = normalized.indexOf(keyword);
+        if (index < 0) continue;
+        final beforeBoundary =
+            index == 0 || !_isWordCharacter(normalized[index - 1]);
+        final afterIndex = index + keyword.length;
+        final afterBoundary =
+            afterIndex == normalized.length ||
+            !_isWordCharacter(normalized[afterIndex]);
+        if (beforeBoundary && afterBoundary) return command;
       }
     }
     return null;
