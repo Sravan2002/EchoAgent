@@ -6,7 +6,7 @@ import '../services/call_event_service.dart';
 class CallSetupScreen extends StatefulWidget {
   const CallSetupScreen({super.key, this.channel});
 
-  /// Overrides the platform channel (used by tests).
+  /// Overrides the platform channel (used in tests).
   final MethodChannel? channel;
 
   @override
@@ -19,6 +19,9 @@ class _CallSetupScreenState extends State<CallSetupScreen> {
   bool _isDefaultDialer = false;
   bool _loading = true;
   String? _errorMessage;
+
+  static const _unsupportedMessage =
+      'Calling is not supported on this device or platform.';
 
   @override
   void initState() {
@@ -36,6 +39,13 @@ class _CallSetupScreenState extends State<CallSetupScreen> {
         _isDefaultDialer = result ?? false;
         _loading = false;
         _errorMessage = null;
+      });
+    } on MissingPluginException {
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+        _errorMessage = _unsupportedMessage;
       });
     } catch (_) {
       if (!mounted) return;
@@ -61,6 +71,13 @@ class _CallSetupScreenState extends State<CallSetupScreen> {
       setState(() {
         _isDefaultDialer = result ?? false;
         _loading = false;
+      });
+    } on MissingPluginException {
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+        _errorMessage = _unsupportedMessage;
       });
     } catch (_) {
       if (!mounted) return;
