@@ -10,7 +10,7 @@ class DialerScreen extends StatefulWidget {
   /// Number to prefill (e.g. from a tel: link). The call is never auto-dialed.
   final String? initialNumber;
 
-  /// Overrides the platform channel (used by tests).
+  /// Overrides the platform channel (used in tests).
   final MethodChannel? channel;
 
   /// User-facing text for each `placeCall` PlatformException code.
@@ -57,7 +57,14 @@ class _DialerScreenState extends State<DialerScreen> {
   }
 
   void _append(String digit) {
-    if (_number.length >= _maxDigits) return;
+    if (_number.length >= _maxDigits) {
+      // Tell the user why further digits are ignored instead of failing
+      // silently.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Maximum number length is $_maxDigits digits.')),
+      );
+      return;
+    }
     setState(() {
       _number += digit;
       _error = null;
@@ -151,7 +158,7 @@ class _DialerScreenState extends State<DialerScreen> {
                       }),
                       child: IconButton(
                         key: const Key('dialerBackspace'),
-                        tooltip: 'Delete digit',
+                        tooltip: 'Delete digit (hold to clear everything)',
                         onPressed: _number.isEmpty ? null : _backspace,
                         icon: const Icon(Icons.backspace_outlined),
                         color: const Color(0xFF94A3B8),
