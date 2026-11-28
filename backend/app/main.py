@@ -28,6 +28,7 @@ from app.services.chat_service import (
     ask_echo,
     generate_message,
 )
+from app.tts import TTS_ROUTER
 
 
 app = FastAPI()
@@ -37,6 +38,7 @@ app.add_middleware(
 )
 logger = logging.getLogger(__name__)
 app.include_router(call_sessions_router)
+app.include_router(TTS_ROUTER)
 
 
 def _configure_call_pipeline_if_enabled() -> None:
