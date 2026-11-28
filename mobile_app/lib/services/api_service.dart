@@ -96,6 +96,27 @@ class ApiService {
     );
   }
 
+  /// The backend returns 503 both when the AI provider is rate limited and
+  /// when authentication is disabled or misconfigured. These need different
+  /// user messages, so inspect the response body to tell them apart.
+  String _messageFor503(http.Response response) {
+    try {
+      final data = jsonDecode(response.body);
+      if (data is Map<String, dynamic>) {
+        final detail = data['detail'];
+        if (detail is String &&
+            detail.toLowerCase().contains('authentication')) {
+          return 'The EchoAgent backend is not configured for sign-in. '
+              'Contact the person running the backend before trying again.';
+        }
+      }
+    } on FormatException {
+      // Unreadable body: fall back to the generic busy message.
+    }
+    return 'The AI message provider is temporarily busy. Please wait a '
+        'minute and try again.';
+  }
+
   // ==========================================================
   // Developer Chat API
   // ==========================================================
@@ -107,8 +128,16 @@ class ApiService {
       return _readResponseString(response.body, 'reply');
     }
 
-    throw Exception(
-      'Failed to get response (status: ${response.statusCode}). Please try again.',
+    if (response.statusCode == 503) {
+      throw ApiException(response.statusCode, _messageFor503(response));
+    }
+
+    throw ApiException(
+      response.statusCode,
+      response.statusCode == 429
+          ? 'The AI message provider is temporarily busy. Please wait a '
+                'minute and try again.'
+          : 'Failed to get a response. Please try again.',
     );
   }
 
@@ -221,11 +250,16 @@ class ApiService {
       return _readResponseString(response.body, 'message');
     }
 
+    if (response.statusCode == 503) {
+      throw ApiException(response.statusCode, _messageFor503(response));
+    }
+
     throw ApiException(
       response.statusCode,
-      response.statusCode == 503 || response.statusCode == 429
-          ? "The AI message provider is temporarily busy. Please wait a minute and try again."
-          : "Failed to generate message. Please try again.",
+      response.statusCode == 429
+          ? 'The AI message provider is temporarily busy. Please wait a '
+                'minute and try again.'
+          : 'Failed to generate message. Please try again.',
     );
   }
 }
