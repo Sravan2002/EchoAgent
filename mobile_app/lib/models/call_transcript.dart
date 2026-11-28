@@ -15,9 +15,13 @@ class CallTranscript {
     this.urgency,
     this.extractedDetails,
     this.modeClassification,
+    this.direction,
+    this.durationSeconds,
+    this.disconnectCause,
   });
 
   static const String manualSource = 'manual';
+  static const String callLogSource = 'call_log';
   static const Set<String> supportedBackendSources = {
     'recorded_audio',
     'in_app_microphone',
@@ -39,6 +43,20 @@ class CallTranscript {
   final String? urgency;
   final Map<String, dynamic>? extractedDetails;
   final String? modeClassification;
+
+  /// 'incoming' or 'outgoing'; only set for [callLogSource] records.
+  final String? direction;
+  final int? durationSeconds;
+
+  /// Raw native disconnect cause (e.g. 'missed', 'rejected', 'local').
+  final String? disconnectCause;
+
+  /// Metadata-only record of a phone call made or received through the
+  /// native dialer. It never holds call audio or transcript text.
+  bool get isCallLog => source == callLogSource;
+
+  /// Records that are only ever kept on this device.
+  bool get isLocalOnly => isManualEntry || isCallLog;
 
   bool get isManualEntry =>
       source == null || source == manualSource || status == 'manual_entry';
@@ -131,7 +149,13 @@ class CallTranscript {
       'modeClassification',
       'mode_classification',
     ]);
+    final direction = _firstValue(json, const ['direction']);
+    final durationSeconds = _firstValue(json, const ['durationSeconds']);
+    final disconnectCause = _firstValue(json, const ['disconnectCause']);
 
+    _validateOptionalString(direction, 'direction');
+    _validateOptionalString(disconnectCause, 'disconnect cause');
+    final parsedDuration = _optionalInteger(durationSeconds, 'duration');
     _validateOptionalString(contactName, 'caller name');
     _validateOptionalString(phoneNumber, 'phone number');
     _validateOptionalString(status, 'status');
@@ -167,6 +191,9 @@ class CallTranscript {
           ? null
           : Map<String, dynamic>.from(extractedDetails as Map),
       modeClassification: modeClassification as String?,
+      direction: direction as String?,
+      durationSeconds: parsedDuration,
+      disconnectCause: disconnectCause as String?,
     );
   }
 
@@ -186,11 +213,17 @@ class CallTranscript {
     'urgency': urgency,
     'extractedDetails': extractedDetails,
     'modeClassification': modeClassification,
+    'direction': direction,
+    'durationSeconds': durationSeconds,
+    'disconnectCause': disconnectCause,
   };
 
   Map<String, dynamic> toApiJson() {
     if (isManualEntry) {
       throw StateError('Manual entries cannot be sent to call history API.');
+    }
+    if (isCallLog) {
+      throw StateError('Call-log records stay on this device.');
     }
     return {
       'source': source,
@@ -309,6 +342,14 @@ class TranscriptSegment {
     'speaker': speaker,
     'confidence': confidence,
   };
+}
+
+/// Shortens a phone number for list display, keeping only the last 4 digits.
+String maskPhoneNumber(String number) {
+  final trimmed = number.trim();
+  if (trimmed.length <= 4) return trimmed;
+  final prefix = trimmed.startsWith('+') ? '+' : '';
+  return '$prefix•••• ${trimmed.substring(trimmed.length - 4)}';
 }
 
 Object? _firstValue(Map<String, dynamic> json, List<String> keys) {

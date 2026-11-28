@@ -33,4 +33,18 @@ void main() {
     expect(settingsButton.onPressed, isNull);
     expect(settingsButton.tooltip, 'Settings unavailable');
   });
+
+  testWidgets('the AI hero card opens the voice command screen', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: DashboardScreen()));
+
+    await tester.tap(find.text('Communicate smarter.'));
+    // Avoid pumpAndSettle: the real SpeechService's initializing spinner is
+    // an indeterminate animation that never "settles" on its own.
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Voice Commands'), findsOneWidget);
+  });
 }

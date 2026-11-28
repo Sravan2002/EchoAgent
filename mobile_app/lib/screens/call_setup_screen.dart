@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/call_event_service.dart';
+
 class CallSetupScreen extends StatefulWidget {
-  const CallSetupScreen({super.key});
+  const CallSetupScreen({super.key, this.channel});
+
+  /// Overrides the platform channel (used by tests).
+  final MethodChannel? channel;
 
   @override
   State<CallSetupScreen> createState() => _CallSetupScreenState();
 }
 
 class _CallSetupScreenState extends State<CallSetupScreen> {
-  static const MethodChannel _channel = MethodChannel('echoagent/call');
+  MethodChannel get _channel => widget.channel ?? defaultCallChannel;
 
   bool _isDefaultDialer = false;
   bool _loading = true;
@@ -111,10 +116,21 @@ class _CallSetupScreenState extends State<CallSetupScreen> {
                     const SizedBox(height: 16),
 
                     const Text(
-                      'EchoAgent needs phone-app access '
-                      'to manage incoming calls.',
+                      'Making EchoAgent your phone app lets you place calls '
+                      'from its dialer and keeps a call log (number, time, '
+                      'duration) on this device.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white54, fontSize: 14),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    const Text(
+                      'Not available yet: AI call answering and call '
+                      'transcription. Call audio is not recorded or '
+                      'transcribed.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white38, fontSize: 12.5),
                     ),
 
                     const SizedBox(height: 32),

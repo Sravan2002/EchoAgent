@@ -340,9 +340,9 @@ class RequestBodyLimitMiddlewareTests(unittest.IsolatedAsyncioTestCase):
         await middleware(
             {
                 "type": "http",
-                "method": "GET",
+                "method": "POST",
                 "path": "/small",
-                "headers": [],
+                "headers": [(b"content-length", b"1")],
             },
             third_receive,
             third_send,

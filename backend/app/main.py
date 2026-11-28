@@ -4,10 +4,21 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from openai import RateLimitError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.models.message_request import MessageRequest
+from app.models.message_request import (
+    MAX_CHAT_MESSAGE_CHARS,
+    MessageRequest,
+)
+from app.call_pipeline.persistence import SQLiteCallSessionRepository
+from app.call_pipeline.processing import (
+    CallPipeline,
+    CallProcessingConfigurationError,
+)
+from app.call_pipeline.providers.llm_analyzer import LlmAnalyzer
+from app.call_pipeline.providers.whisper_transcriber import WhisperTranscriber
 from app.call_pipeline.router import router as call_sessions_router
+from app.config import ECHOAGENT_ENABLE_CALL_PROCESSING
 from app.request_limits import (
     MAX_REQUEST_BODY_BYTES,
     RequestBodyLimitMiddleware,
@@ -26,6 +37,46 @@ app.add_middleware(
 )
 logger = logging.getLogger(__name__)
 app.include_router(call_sessions_router)
+
+
+def _configure_call_pipeline_if_enabled() -> None:
+    """Optionally wire a real `CallPipeline` into `app.state.call_pipeline`.
+
+    This is OFF by default: unless `ECHOAGENT_ENABLE_CALL_PROCESSING=true` is
+    set AND the transcription provider's required configuration is present,
+    `app.state.call_pipeline` is left unset exactly as before, so
+    `POST /api/call-sessions/{id}/process-audio` keeps returning `503` and
+    tests that install their own pipeline via `app.state` overrides are
+    unaffected.
+    """
+    if not ECHOAGENT_ENABLE_CALL_PROCESSING:
+        return
+    if not WhisperTranscriber.is_configured():
+        logger.warning(
+            "ECHOAGENT_ENABLE_CALL_PROCESSING is set but no transcription "
+            "provider API key is configured; call-audio processing stays "
+            "disabled."
+        )
+        return
+    try:
+        transcriber = WhisperTranscriber()
+        analyzer = LlmAnalyzer()
+    except CallProcessingConfigurationError:
+        logger.warning(
+            "ECHOAGENT_ENABLE_CALL_PROCESSING is set but the call-processing "
+            "providers are misconfigured; call-audio processing stays "
+            "disabled."
+        )
+        return
+
+    repository = getattr(app.state, "call_session_repository", None)
+    if repository is None:
+        repository = SQLiteCallSessionRepository.from_environment()
+        app.state.call_session_repository = repository
+    app.state.call_pipeline = CallPipeline(repository, transcriber, analyzer)
+
+
+_configure_call_pipeline_if_enabled()
 
 
 @app.exception_handler(RequestValidationError)
@@ -59,7 +110,7 @@ async def sanitized_validation_error_handler(
 # ==========================================================
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(max_length=MAX_CHAT_MESSAGE_CHARS)
 
 
 # ==========================================================

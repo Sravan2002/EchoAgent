@@ -540,7 +540,17 @@ def _section(rows: list[BenchmarkSample], config: MetricsConfig) -> dict[str, An
             "successful_results": len(successful),
             "failed_results": len(rows) - len(successful),
             "missing_results": sum(row.result is None for row in rows),
-            "quality_pass_clips": sum(row.quality_pass is True for row in rows),
+            "quality_pass_clips": sum(
+                row.quality_pass is True
+                and row.result is not None
+                and row.result.status == "succeeded"
+                for row in rows
+            ),
+            "quality_pass_claimed_on_invalid_clips": sum(
+                row.quality_pass is True
+                and (row.result is None or row.result.status != "succeeded")
+                for row in rows
+            ),
             "quality_rule_ids": sorted(
                 {row.quality_rule_id for row in rows if row.quality_rule_id}
             ),
@@ -594,12 +604,32 @@ def _clustered_confidence_intervals(
     }
 
 
+def _dataset_completeness(
+    rows: list[BenchmarkSample], dataset: DatasetManifest
+) -> dict[str, Any]:
+    supplied = {row.row_id for row in rows}
+    missing = sorted(row.row_id for row in dataset.rows if row.row_id not in supplied)
+    return {
+        "manifest_rows": len(dataset.rows),
+        "supplied_clips": len(rows),
+        "missing_manifest_rows": len(missing),
+        "missing_row_ids": missing,
+        "complete": not missing,
+    }
+
+
 def score_dataset(
     samples: tuple[BenchmarkSample, ...] | list[BenchmarkSample],
     dataset: DatasetManifest,
     run: RunManifest,
+    *,
+    require_complete: bool = False,
 ) -> dict[str, Any]:
-    """Score only supplied fixture results; never logs or returns transcript text."""
+    """Score only supplied fixture results; never logs or returns transcript text.
+
+    Partial inputs are scored over the supplied clips only and flagged under
+    ``dataset_completeness``; ``require_complete=True`` rejects them instead.
+    """
     rows = sorted(samples, key=lambda row: row.clip_id)
     if run.dataset_id != dataset.dataset_id or run.dataset_version != dataset.dataset_version:
         raise ValueError("run manifest dataset identity/version mismatch")
@@ -640,6 +670,12 @@ def score_dataset(
         for row in rows
     ):
         raise ValueError("provider results must match the run provider/model identifiers")
+    completeness = _dataset_completeness(rows, dataset)
+    if require_complete and not completeness["complete"]:
+        raise ValueError(
+            f"dataset is incomplete: {completeness['missing_manifest_rows']} "
+            "manifest rows have no supplied sample"
+        )
 
     config = MetricsConfig(
         der_collar_seconds=run.metric_configuration.der_collar_seconds,
@@ -673,6 +709,7 @@ def score_dataset(
         "fixture_status": "unapproved_planning_fixture",
         "run_manifest": run.model_dump(mode="json"),
         "configuration_sha256": run.configuration_sha256,
+        "dataset_completeness": completeness,
         "overall": _section(rows, config),
         "by_speech_mode": {
             key: _section(value, config) for key, value in sorted(by_mode.items())

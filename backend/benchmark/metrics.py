@@ -276,6 +276,17 @@ def word_error_rate(
     return _error_rate(reference_tokens, hypothesis_tokens)
 
 
+def _scoring_unit(token: str, language: str | None) -> str:
+    """Normalize one supplied word record without ever dropping it.
+
+    Punctuation-only (or otherwise normalization-empty) records keep their
+    NFC-normalized, whitespace-stripped text so each supplied item remains one
+    comparable scoring unit.
+    """
+    normalized = normalize_scoring_token(token, language)
+    return normalized or "".join(normalize_nfc(token).split())
+
+
 def word_error_rate_tokens(
     reference: Sequence[str],
     hypothesis: Sequence[str],
@@ -283,7 +294,11 @@ def word_error_rate_tokens(
     reference_languages: Sequence[str] | None = None,
     hypothesis_languages: Sequence[str] | None = None,
 ) -> ErrorRate:
-    """Score annotation/result word records as one WER unit per supplied item."""
+    """Score annotation/result word records as one WER unit per supplied item.
+
+    Items are never dropped: a punctuation-only token (e.g. ``"!"``) is a unit
+    compared by its NFC text, so a missing or wrong one counts as an error.
+    """
     for token in (*reference, *hypothesis):
         if not isinstance(token, str):
             raise TypeError("word tokens must be strings")
@@ -292,24 +307,18 @@ def word_error_rate_tokens(
     if hypothesis_languages is not None and len(hypothesis_languages) != len(hypothesis):
         raise ValueError("hypothesis_languages must match the hypothesis token count")
     reference_tokens = [
-        normalized
-        for index, token in enumerate(reference)
-        if (
-            normalized := normalize_scoring_token(
-                token,
-                reference_languages[index] if reference_languages is not None else None,
-            )
+        _scoring_unit(
+            token,
+            reference_languages[index] if reference_languages is not None else None,
         )
+        for index, token in enumerate(reference)
     ]
     hypothesis_tokens = [
-        normalized
-        for index, token in enumerate(hypothesis)
-        if (
-            normalized := normalize_scoring_token(
-                token,
-                hypothesis_languages[index] if hypothesis_languages is not None else None,
-            )
+        _scoring_unit(
+            token,
+            hypothesis_languages[index] if hypothesis_languages is not None else None,
         )
+        for index, token in enumerate(hypothesis)
     ]
     return _error_rate(reference_tokens, hypothesis_tokens)
 
@@ -555,7 +564,7 @@ def _validated_word(word: Any, *, normalize: bool) -> tuple[str, float, float]:
         raise ValueError("word start/end must be finite and end >= start")
     language = _field(word, "language", None)
     return (
-        normalize_scoring_token(text, language) if normalize else text,
+        _scoring_unit(text, language) if normalize else text,
         start,
         end,
     )

@@ -3,21 +3,34 @@ import 'package:flutter/material.dart';
 import '../models/contact_model.dart';
 import '../models/contact_memory.dart';
 import '../services/api_service.dart';
+import '../services/audience_service.dart';
 import '../services/contact_service.dart';
 import '../services/memory_service.dart';
 import '../services/device_context_service.dart';
+import '../services/offline_message_templates.dart';
 import 'preview_screen.dart';
 
 class ContactPickerScreen extends StatefulWidget {
   final String audience;
   final String mode;
   final ContactService? contactService;
+  final ApiService? apiService;
+  final DeviceContextService? deviceContextService;
+  final AudienceService? audienceService;
+
+  /// Longest wait for the AI before an offline template is offered in the
+  /// urgent modes. Broadcast keeps the API's own timeout.
+  final Duration aiTimeout;
 
   const ContactPickerScreen({
     super.key,
     required this.audience,
     required this.mode,
     this.contactService,
+    this.apiService,
+    this.deviceContextService,
+    this.audienceService,
+    this.aiTimeout = const Duration(seconds: 15),
   });
 
   @override
@@ -30,9 +43,10 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   // ==========================================================
 
   late final ContactService _contactService;
-  final ApiService _apiService = ApiService();
+  late final ApiService _apiService;
   final MemoryService _memoryService = MemoryService();
-  final DeviceContextService _deviceContextService = DeviceContextService();
+  late final DeviceContextService _deviceContextService;
+  late final AudienceService _audienceService;
 
   // ==========================================================
   // Controllers
@@ -47,6 +61,28 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   List<ContactModel> contacts = [];
   List<ContactModel> filteredContacts = [];
   List<ContactModel> selectedContacts = [];
+
+  // ==========================================================
+  // Audience State
+  // ==========================================================
+
+  Set<String> audienceMemberIds = {};
+  bool showAllContacts = false;
+  bool audienceDataUnreadable = false;
+
+  String? get audienceGroup => AudienceService.groupFor(widget.audience);
+
+  List<ContactModel> get assignedContacts => contacts
+      .where((contact) => audienceMemberIds.contains(contact.id))
+      .toList();
+
+  bool get isAudienceFiltered =>
+      audienceGroup != null && !showAllContacts && assignedContacts.isNotEmpty;
+
+  // Contacts the audience applies to, before searching. Falls back to every
+  // contact when none are assigned yet or the user chose to see all.
+  List<ContactModel> get audienceContacts =>
+      isAudienceFiltered ? assignedContacts : contacts;
 
   // ==========================================================
   // UI State
@@ -196,6 +232,10 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   void initState() {
     super.initState();
     _contactService = widget.contactService ?? ContactService();
+    _apiService = widget.apiService ?? ApiService();
+    _deviceContextService =
+        widget.deviceContextService ?? DeviceContextService();
+    _audienceService = widget.audienceService ?? AudienceService();
     loadContacts();
   }
 
@@ -216,14 +256,17 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   Future<void> loadContacts() async {
     try {
       final result = await _contactService.getContacts();
+      final audience = await _loadAudienceMembers();
 
       if (!mounted) return;
 
       setState(() {
         contacts = result;
-        filteredContacts = result;
+        audienceMemberIds = audience.$1;
+        audienceDataUnreadable = audience.$2;
         isLoading = false;
         contactLoadError = null;
+        _applyFilters();
       });
     } catch (e) {
       if (!mounted) return;
@@ -236,6 +279,24 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text("Unable to load contacts.\n$e")));
+    }
+  }
+
+  // A broken audience store must never block the flow: fall back to all
+  // contacts and tell the user.
+  Future<(Set<String>, bool)> _loadAudienceMembers() async {
+    if (audienceGroup == null) {
+      return (<String>{}, false);
+    }
+    try {
+      return (
+        await _audienceService
+            .getMemberIds(widget.audience)
+            .timeout(const Duration(seconds: 3)),
+        false,
+      );
+    } catch (_) {
+      return (<String>{}, true);
     }
   }
 
@@ -252,17 +313,19 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   // ==========================================================
 
   void search(String value) {
-    final query = value.toLowerCase().trim();
+    setState(_applyFilters);
+  }
 
-    setState(() {
-      if (query.isEmpty) {
-        filteredContacts = contacts;
-      } else {
-        filteredContacts = contacts.where((contact) {
-          return contact.name.toLowerCase().contains(query);
-        }).toList();
-      }
-    });
+  // Visible list = audience contacts narrowed by the search text.
+  void _applyFilters() {
+    final query = searchController.text.toLowerCase().trim();
+    final base = audienceContacts;
+
+    filteredContacts = query.isEmpty
+        ? base
+        : base
+              .where((contact) => contact.name.toLowerCase().contains(query))
+              .toList();
   }
 
   // ==========================================================
@@ -283,13 +346,75 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   // Select All
   // ==========================================================
 
+  bool get allVisibleSelected =>
+      filteredContacts.isNotEmpty &&
+      filteredContacts.every(selectedContacts.contains);
+
+  // Acts only on the contacts currently shown.
   void selectAll() {
     setState(() {
-      if (selectedContacts.length == contacts.length) {
-        selectedContacts.clear();
+      if (allVisibleSelected) {
+        selectedContacts.removeWhere(filteredContacts.contains);
       } else {
-        selectedContacts = List<ContactModel>.from(contacts);
+        for (final contact in filteredContacts) {
+          if (!selectedContacts.contains(contact)) {
+            selectedContacts.add(contact);
+          }
+        }
       }
+    });
+  }
+
+  // ==========================================================
+  // Audience Membership
+  // ==========================================================
+
+  void setShowAllContacts(bool value) {
+    setState(() {
+      showAllContacts = value;
+      _applyFilters();
+      // Never keep recipients that are no longer on screen.
+      final visible = audienceContacts;
+      selectedContacts.removeWhere((contact) => !visible.contains(contact));
+    });
+  }
+
+  Future<void> manageAudience() async {
+    final group = audienceGroup;
+    if (group == null) return;
+
+    final chosen = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF111722),
+      builder: (_) => _AudienceMembersSheet(
+        title: "$group contacts",
+        contacts: contacts,
+        initialIds: audienceMemberIds,
+        color: modeColor,
+      ),
+    );
+
+    if (chosen == null || !mounted) return;
+
+    try {
+      await _audienceService.setMemberIds(widget.audience, chosen);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Unable to save this group.")),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      audienceMemberIds = chosen;
+      audienceDataUnreadable = false;
+      showAllContacts = false;
+      _applyFilters();
+      final visible = audienceContacts;
+      selectedContacts.removeWhere((contact) => !visible.contains(contact));
     });
   }
 
@@ -321,6 +446,54 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   // Generate Message
   // ==========================================================
 
+  bool get _isUrgentMode => OfflineMessageTemplates.isSupported(widget.mode);
+
+  bool get _usesLocation => const {
+    "travel",
+    "emergency",
+    "hospital",
+  }.contains(widget.mode.toLowerCase());
+
+  // Never throws: missing device details only mean less context.
+  Future<DeviceContext?> _loadDeviceContext() async {
+    try {
+      return await _deviceContextService.getDeviceContext();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Backend requires a broadcast audience for Broadcast mode; never empty.
+  String? get _broadcastAudience {
+    if (!isBroadcast) return null;
+    final audience = widget.audience.trim();
+    return audience.isEmpty ? "Custom" : audience;
+  }
+
+  Future<String> _requestAiMessage({
+    required List<String> contactNames,
+    required List<ContactMemory> memories,
+    required DeviceContext? deviceContext,
+  }) {
+    final request = _apiService.generateMessage(
+      mode: widget.mode,
+
+      audience: isBroadcast ? "Custom" : widget.audience,
+
+      language: "Tinglish",
+
+      contacts: contactNames,
+
+      memories: memories,
+
+      broadcastAudience: _broadcastAudience,
+
+      deviceContext: deviceContext,
+    );
+
+    return _isUrgentMode ? request.timeout(widget.aiTimeout) : request;
+  }
+
   Future<void> continueWorkflow() async {
     if (selectedContacts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -335,8 +508,21 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
     });
 
     try {
+      final contactNames = selectedContacts
+          .map((contact) => contact.name)
+          .toList();
+
       // ======================================================
-      // STEP 1: Memories
+      // STEP 1: Device context starts now so GPS runs while the
+      // memories load (its own time limit applies).
+      // ======================================================
+
+      final deviceContextFuture = _usesLocation
+          ? _loadDeviceContext()
+          : Future<DeviceContext?>.value();
+
+      // ======================================================
+      // STEP 2: Memories
       // ======================================================
 
       final memories = await getSelectedContactMemories().timeout(
@@ -346,61 +532,43 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
         },
       );
 
-      // ======================================================
-      // STEP 2: Contact Names
-      // ======================================================
-
-      final contactNames = selectedContacts
-          .map((contact) => contact.name)
-          .toList();
+      final deviceContext = await deviceContextFuture;
 
       // ======================================================
-      // STEP 3: Device Context
+      // STEP 3: Backend, with an offline template when it fails
       // ======================================================
 
-      DeviceContext? deviceContext;
+      String message;
+      var isOfflineTemplate = false;
 
-      if (widget.mode == "Travel" ||
-          widget.mode == "Emergency" ||
-          widget.mode == "Hospital") {
-        deviceContext = await _deviceContextService.getDeviceContext();
+      try {
+        message = await _requestAiMessage(
+          contactNames: contactNames,
+          memories: memories,
+          deviceContext: deviceContext,
+        );
+      } catch (_) {
+        final template = OfflineMessageTemplates.build(
+          mode: widget.mode,
+          contactNames: contactNames,
+          deviceContext: deviceContext,
+        );
+        if (template == null) rethrow;
+        message = template;
+        isOfflineTemplate = true;
       }
 
       // ======================================================
-      // STEP 4: Broadcast
-      // ======================================================
-
-      String? broadcastAudience;
-
-      if (isBroadcast) {
-        broadcastAudience = widget.audience;
-      }
-
-      // ======================================================
-      // STEP 5: Backend
-      // ======================================================
-
-      final message = await _apiService.generateMessage(
-        mode: widget.mode,
-
-        audience: isBroadcast ? "Custom" : widget.audience,
-
-        language: "Tinglish",
-
-        contacts: contactNames,
-
-        memories: memories,
-
-        broadcastAudience: broadcastAudience,
-
-        deviceContext: deviceContext,
-      );
-
-      // ======================================================
-      // STEP 6: Response
+      // STEP 4: Preview
       // ======================================================
 
       if (!mounted) return;
+
+      final locationWarning =
+          deviceContext?.locationWarning ??
+          (_usesLocation && deviceContext == null
+              ? "Location is unavailable."
+              : null);
 
       Navigator.push(
         context,
@@ -410,7 +578,17 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
             contacts: selectedContacts,
             mode: widget.mode,
             audience: widget.audience,
-            locationWarning: deviceContext?.locationWarning,
+            locationWarning: locationWarning,
+            offlineNotice: isOfflineTemplate
+                ? OfflineMessageTemplates.notice(widget.mode)
+                : null,
+            onRetryWithAi: isOfflineTemplate
+                ? () => _requestAiMessage(
+                    contactNames: contactNames,
+                    memories: memories,
+                    deviceContext: deviceContext,
+                  )
+                : null,
           ),
         ),
       );
@@ -681,44 +859,140 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
   // ==========================================================
 
   Widget _buildContactHeader() {
-    final allSelected =
-        contacts.isNotEmpty && selectedContacts.length == contacts.length;
+    final allSelected = allVisibleSelected;
+    final group = audienceGroup;
+    final total = contacts.length;
+    final shown = audienceContacts.length;
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                "Your contacts",
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isAudienceFiltered ? "$group contacts" : "Your contacts",
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+
+                  const SizedBox(height: 3),
+
+                  Text(
+                    isAudienceFiltered
+                        ? "$shown of $total contacts"
+                        : "$total contacts available",
+                    style: const TextStyle(
+                      color: Color(0xFF64748B),
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            if (filteredContacts.isNotEmpty)
+              TextButton(
+                onPressed: selectAll,
+                style: TextButton.styleFrom(foregroundColor: modeColor),
+                child: Text(
+                  allSelected ? "Clear All" : "Select All",
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-
-              const SizedBox(height: 3),
-
-              Text(
-                "${contacts.length} contacts available",
-                style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
-              ),
-            ],
-          ),
+          ],
         ),
 
-        if (contacts.isNotEmpty)
-          TextButton(
-            onPressed: selectAll,
-            style: TextButton.styleFrom(foregroundColor: modeColor),
-            child: Text(
-              allSelected ? "Clear All" : "Select All",
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        if (group != null && contacts.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _buildAudienceControls(group),
+        ],
+      ],
+    );
+  }
+
+  // ==========================================================
+  // Audience Controls
+  // ==========================================================
+
+  Widget _buildAudienceControls(String group) {
+    final hasAssigned = assignedContacts.isNotEmpty;
+    final String message;
+
+    if (audienceDataUnreadable) {
+      message =
+          "Saved $group contacts could not be read, so all contacts are shown. "
+          "Assigning contacts will reset them.";
+    } else if (!hasAssigned) {
+      message =
+          "No contacts are assigned to $group yet, so all contacts are shown.";
+    } else if (showAllContacts) {
+      message = "Showing all contacts, not just $group.";
+    } else {
+      message = "Showing only contacts assigned to $group.";
+    }
+
+    return Container(
+      key: const Key("audienceControls"),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111722),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: modeColor.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            message,
+            style: const TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 11.5,
+              height: 1.4,
             ),
           ),
-      ],
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                key: const Key("manageAudienceButton"),
+                onPressed: manageAudience,
+                icon: const Icon(Icons.group_add_rounded, size: 17),
+                label: Text(hasAssigned ? "Edit $group" : "Assign $group"),
+                style: TextButton.styleFrom(foregroundColor: modeColor),
+              ),
+              if (hasAssigned)
+                TextButton.icon(
+                  key: const Key("toggleShowAllButton"),
+                  onPressed: () => setShowAllContacts(!showAllContacts),
+                  icon: Icon(
+                    showAllContacts
+                        ? Icons.filter_alt_rounded
+                        : Icons.people_outline_rounded,
+                    size: 17,
+                  ),
+                  label: Text(
+                    showAllContacts ? "Show $group only" : "Show all contacts",
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF94A3B8),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -1108,6 +1382,139 @@ class _ContactPickerScreenState extends State<ContactPickerScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AudienceMembersSheet extends StatefulWidget {
+  const _AudienceMembersSheet({
+    required this.title,
+    required this.contacts,
+    required this.initialIds,
+    required this.color,
+  });
+
+  final String title;
+  final List<ContactModel> contacts;
+  final Set<String> initialIds;
+  final Color color;
+
+  @override
+  State<_AudienceMembersSheet> createState() => _AudienceMembersSheetState();
+}
+
+class _AudienceMembersSheetState extends State<_AudienceMembersSheet> {
+  late final Set<String> _ids = {...widget.initialIds};
+  String _query = "";
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.toLowerCase().trim();
+    final visible = query.isEmpty
+        ? widget.contacts
+        : widget.contacts
+              .where((contact) => contact.name.toLowerCase().contains(query))
+              .toList();
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.75,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+                child: Text(
+                  widget.title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20),
+                child: Text(
+                  "Choose who belongs to this group.",
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+                child: TextField(
+                  key: const Key("audienceSheetSearch"),
+                  onChanged: (value) => setState(() => _query = value),
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    hintText: "Search contacts...",
+                    hintStyle: TextStyle(color: Color(0xFF64748B)),
+                    prefixIcon: Icon(Icons.search_rounded),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (context, index) {
+                    final contact = visible[index];
+                    return CheckboxListTile(
+                      key: Key("audienceMember_${contact.id}"),
+                      value: _ids.contains(contact.id),
+                      activeColor: widget.color,
+                      title: Text(
+                        contact.name.trim().isEmpty ? "Unknown" : contact.name,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      subtitle: Text(
+                        contact.phone,
+                        style: const TextStyle(color: Color(0xFF64748B)),
+                      ),
+                      onChanged: (checked) => setState(() {
+                        if (checked == true) {
+                          _ids.add(contact.id);
+                        } else {
+                          _ids.remove(contact.id);
+                        }
+                      }),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text("Cancel"),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        key: const Key("saveAudienceButton"),
+                        onPressed: () => Navigator.pop(context, _ids),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: widget.color,
+                          foregroundColor: Colors.white,
+                        ),
+                        child: Text("Save (${_ids.length})"),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

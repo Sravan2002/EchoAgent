@@ -191,6 +191,51 @@ credentials from deployment configuration, fail startup clearly when required
 configuration is absent, and never fall back silently to a mock. The pipeline
 and its API should remain independent of provider-specific SDK response types.
 
+## Real call-processing providers (optional, costs money)
+
+`app/call_pipeline/providers/whisper_transcriber.py` (`WhisperTranscriber`)
+and `app/call_pipeline/providers/llm_analyzer.py` (`LlmAnalyzer`) are real,
+network-calling implementations of the `Transcriber`/`Analyzer` contracts,
+distinct from the fixture-only mock providers described above. They are
+**off by default**. Set `ECHOAGENT_ENABLE_CALL_PROCESSING=true` to let
+`app/main.py` construct and inject a real `CallPipeline` into
+`app.state.call_pipeline` at startup; leaving it unset (the default)
+preserves today's behavior exactly, including the `503` response from
+`process-audio` and any pipeline a test installs directly on `app.state`.
+
+Every call processed this way makes real, billed API requests against your
+own provider account. There is no bundled free tier or shared credential.
+
+- **Transcription** (`WhisperTranscriber`) calls an OpenAI-compatible
+  `/audio/transcriptions` endpoint (OpenAI's Whisper API, or OpenRouter's
+  dedicated speech-to-text API) using the `openai` Python SDK, configured via
+  `ECHOAGENT_TRANSCRIBE_API_KEY`, `ECHOAGENT_TRANSCRIBE_BASE_URL`, and
+  `ECHOAGENT_TRANSCRIBE_MODEL` (default `whisper-1`). These are deliberately
+  separate from `OPENROUTER_API_KEY`/`OPENROUTER_BASE_URL`: **many
+  OpenRouter-style compatible proxies only implement chat completions and do
+  not proxy audio transcription at all**, so reusing the chat key/URL by
+  default would silently point at an endpoint that rejects every request. If
+  left unset, they fall back to the `OPENROUTER_*` chat settings, which only
+  works if that specific deployment also supports transcription. When the
+  configured endpoint responds with a status that indicates transcription is
+  unsupported (404/405/501) or is unreachable, `WhisperTranscriber` raises
+  `CallProcessingConfigurationError` with an actionable message instead of a
+  raw SDK error. It maps the API response onto `TranscriptSegment`s using the
+  API's own per-segment timestamps when provided (`response_format:
+  "verbose_json"`); when the provider returns no per-segment timing, it
+  returns a single full-transcript segment using the API's reported audio
+  duration rather than inventing fake timestamps.
+- **Analysis** (`LlmAnalyzer`) reuses the existing `OPENROUTER_API_KEY` /
+  `OPENROUTER_BASE_URL` / `MODEL_NAME` chat client (the same construction
+  pattern as `app/services/chat_service.py`) and prompts it to return a
+  single strict JSON object, which is parsed and validated with pydantic
+  before being mapped onto the `AnalysisResult` shape
+  (`summary`/`intent`/`urgency`/`extracted_details`). Malformed or
+  unparsable model output raises `CallProcessingFailedError("analysis_failed")`
+  — the same safe error code the pipeline already persists for analysis
+  failures — instead of guessing at a result. Raw transcript text and raw
+  model responses are never written to logs or exception messages.
+
 ## Processing lifecycle and retries
 
 Processing state is stored separately from the legacy call-session shape. A
@@ -261,10 +306,20 @@ body chunks, returning the same JSON `413` response if they exceed the limit.
 This runs before FastAPI/Pydantic request parsing. It applies to all HTTP
 request bodies; the 20 MiB decoded-audio validation remains in place. Protected
 call-history routes are authenticated before body buffering. At most three
-HTTP requests are buffered concurrently per application worker; excess
-requests receive a retryable `503`. This bound applies even when GET/HEAD
-requests omit body-length headers, since ASGI may still deliver request-body
-chunks for those methods.
+HTTP requests with a body are buffered concurrently per application worker;
+excess requests receive a retryable `503`. The slot is held only while the body
+is being read and is released before the application runs, so slow provider
+calls never consume it. GET/HEAD/OPTIONS requests without a body (no
+`Transfer-Encoding` and no non-zero `Content-Length`) bypass buffering and are
+never rejected for capacity; any body delivered for them is discarded.
+
+`POST /chat` and `POST /generate-message` also bound prompt size, returning the
+sanitized `422` (submitted content is never echoed): chat `message` at most
+4,000 characters; `contacts` at most 300 items of 200 characters; `memories` at
+most 300 items, each with `contactId` <= 128, `contactName`/`preferredName`
+<= 200, `relationship`/`language`/`tone`/`priority` <= 100, and `instructions`
+<= 2,000 characters; device context `batteryStatus`/`currentDate`/`currentTime`
+<= 100 and `mapsLink` <= 2,048 characters.
 
 `CallSession` construction also enforces at most 10,000 transcript segments,
 4 MiB of aggregate transcript UTF-8 text, and 8 MiB of serialized transcript

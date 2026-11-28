@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/contact_model.dart';
+import '../services/api_service.dart';
 import '../services/notification_service.dart';
 import '../services/text_to_speech_service.dart';
 
@@ -12,6 +13,13 @@ class PreviewScreen extends StatefulWidget {
   final String audience;
   final String? locationWarning;
   final SpeechOutput? speechOutput;
+  final ReminderScheduler? reminderScheduler;
+
+  /// Set when the message is a locally built template rather than AI output.
+  final String? offlineNotice;
+
+  /// Asks the AI for a replacement for an offline template.
+  final Future<String> Function()? onRetryWithAi;
 
   const PreviewScreen({
     super.key,
@@ -21,6 +29,9 @@ class PreviewScreen extends StatefulWidget {
     this.audience = "",
     this.locationWarning,
     this.speechOutput,
+    this.reminderScheduler,
+    this.offlineNotice,
+    this.onRetryWithAi,
   });
 
   @override
@@ -34,6 +45,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   bool isEditing = false;
   bool isScheduling = false;
   bool isSpeaking = false;
+  bool isRetryingWithAi = false;
+  late bool isOfflineTemplate = widget.offlineNotice != null;
   late final SpeechOutput _speechOutput;
 
   Color get modeColor => switch (widget.mode.toLowerCase()) {
@@ -181,19 +194,31 @@ class _PreviewScreenState extends State<PreviewScreen> {
     const MethodChannel smsChannel = MethodChannel("echoagent/sms");
 
     try {
-      await smsChannel.invokeMethod("sendSms", {
+      final dynamic rawResult = await smsChannel.invokeMethod("sendSms", {
         "phoneNumbers": recipients
             .map((contact) => contact.phone.trim())
             .toList(),
         "message": message,
       });
+
+      if (!context.mounted) {
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            describeSmsResult(rawResult, recipientCount: recipients.length),
+          ),
+        ),
+      );
     } on PlatformException catch (e) {
       if (!context.mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Unable to open SMS.\n${e.message ?? e.code}")),
+        SnackBar(content: Text("Unable to send SMS.\n${e.message ?? e.code}")),
       );
     } catch (e) {
       if (!context.mounted) {
@@ -202,8 +227,60 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text("Unable to open SMS.\n$e")));
+      ).showSnackBar(SnackBar(content: Text("Unable to send SMS.\n$e")));
     }
+  }
+
+  // Turns the native "sendSms" result into a user-facing status message.
+  //
+  // Expected shapes from the Android side:
+  //   * Fallback opened:   {"openedExternally": true, "fallbackReason": ...}
+  //   * Real send attempt: {"openedExternally": false,
+  //                         "results": [{"phoneNumber": ..., "status":
+  //                         "sent" | "failed" | "unknown", "reason": ...}]}
+  @visibleForTesting
+  static String describeSmsResult(
+    dynamic rawResult, {
+    required int recipientCount,
+  }) {
+    if (rawResult is! Map) {
+      // Unexpected/legacy payload shape; avoid claiming a false success.
+      return "Message sent.";
+    }
+
+    final bool openedExternally = rawResult["openedExternally"] == true;
+
+    if (openedExternally) {
+      return "SMS app opened - please tap send.";
+    }
+
+    final List<dynamic> results =
+        (rawResult["results"] as List<dynamic>?) ?? const [];
+
+    if (results.isEmpty) {
+      return "Message sent.";
+    }
+
+    final int total = results.length;
+    int sentCount = 0;
+
+    for (final entry in results) {
+      if (entry is Map && entry["status"] == "sent") {
+        sentCount++;
+      }
+    }
+
+    if (sentCount == 0) {
+      return "Unable to send the message to any contact.";
+    }
+
+    if (sentCount == total) {
+      return total == 1
+          ? "Message sent."
+          : "Sent to all $total contacts.";
+    }
+
+    return "Sent to $sentCount of $total contacts.";
   }
 
   // ==========================================================
@@ -514,6 +591,84 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   // ==========================================================
+  // RETRY WITH AI (offline template only)
+  // ==========================================================
+
+  Future<void> retryWithAi() async {
+    final retry = widget.onRetryWithAi;
+    if (retry == null || isRetryingWithAi) {
+      return;
+    }
+
+    setState(() {
+      isRetryingWithAi = true;
+    });
+
+    try {
+      final aiMessage = (await retry()).trim();
+
+      if (!mounted) {
+        return;
+      }
+
+      if (aiMessage.isEmpty) {
+        throw StateError("empty message");
+      }
+
+      if (currentMessage != widget.message.trim()) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text("Replace your edits?"),
+            content: Text(aiMessage),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text("Keep mine"),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text("Use AI message"),
+              ),
+            ],
+          ),
+        );
+
+        if (replace != true || !mounted) {
+          return;
+        }
+      }
+
+      setState(() {
+        messageController.text = aiMessage;
+        isOfflineTemplate = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Replaced with an AI-generated message.")),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ApiException
+                  ? "${error.message}\nThe offline template is still available."
+                  : "Could not reach the AI service. The offline template is still available.",
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          isRetryingWithAi = false;
+        });
+      }
+    }
+  }
+
+  // ==========================================================
   // SCHEDULE REMINDER
   // ==========================================================
 
@@ -547,12 +702,13 @@ class _PreviewScreenState extends State<PreviewScreen> {
       final scheduledFor = DateTime.now().add(duration);
       final notificationId = DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF;
 
-      await NotificationService.instance.scheduleReminder(
-        id: notificationId,
-        title: reminderTitle,
-        body: reminderBody,
-        delay: duration,
-      );
+      await (widget.reminderScheduler ?? NotificationService.instance)
+          .scheduleReminder(
+            id: notificationId,
+            title: reminderTitle,
+            body: reminderBody,
+            delay: duration,
+          );
 
       if (!mounted) {
         return;
@@ -596,7 +752,13 @@ class _PreviewScreenState extends State<PreviewScreen> {
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Could not schedule reminder.\n$e")),
+        SnackBar(
+          content: Text(
+            e is NotificationPermissionDeniedException
+                ? e.toString()
+                : "Could not schedule reminder.\n$e",
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -679,6 +841,57 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       color: Colors.amberAccent,
                       fontSize: 12,
                     ),
+                  ),
+                ),
+              ],
+
+              if (isOfflineTemplate) ...[
+                Container(
+                  key: const Key("offlineTemplateNotice"),
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E2A3A),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.offlineNotice ?? "",
+                        style: const TextStyle(
+                          color: Color(0xFFBAE6FD),
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        key: const Key("retryWithAiButton"),
+                        onPressed:
+                            isRetryingWithAi ||
+                                isEditing ||
+                                widget.onRetryWithAi == null
+                            ? null
+                            : retryWithAi,
+                        icon: isRetryingWithAi
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.auto_awesome, size: 17),
+                        label: Text(
+                          isRetryingWithAi ? "Retrying..." : "Retry with AI",
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -984,8 +1197,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
               if (!isEditing)
                 Row(
                   children: [
-                    const Icon(
-                      Icons.auto_awesome,
+                    Icon(
+                      isOfflineTemplate
+                          ? Icons.edit_note_rounded
+                          : Icons.auto_awesome,
                       size: 15,
                       color: Colors.white54,
                     ),
@@ -993,7 +1208,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     const SizedBox(width: 7),
 
                     Text(
-                      "Generated message",
+                      isOfflineTemplate
+                          ? "Offline template (not AI-generated)"
+                          : "Generated message",
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.white.withValues(alpha: 0.45),

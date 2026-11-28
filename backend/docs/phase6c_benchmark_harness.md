@@ -51,7 +51,19 @@ overlapping speech. Seeded confidence intervals default to 10,000 resamples at
 95% and resample role-play pairs so paired speakers are retained together.
 Empty references, unattributed
 reference speaker-time, and missing provider results remain explicit in
-reports.
+reports. Word-record WER keeps one scoring unit per supplied word, including
+punctuation-only records (compared by their NFC text); only the plain-text
+`word_error_rate` and CER treat punctuation as a boundary and drop it.
+
+`score_dataset` scores the supplied samples; `counts.clips` is the number
+supplied, not the manifest size. Every report carries `dataset_completeness`
+(`manifest_rows`, `supplied_clips`, `missing_manifest_rows`,
+`missing_row_ids`, `complete`), and `require_complete=True` rejects a dataset
+with manifest rows that have no sample. A sample whose result is missing counts
+as a missing result; a manifest row with no sample at all is reported as
+missing. `counts.quality_pass_clips` counts only clips with a successful result,
+matching `denominators.quality_pass_clips`; quality-pass claims on failed or
+missing results are shown in `counts.quality_pass_claimed_on_invalid_clips`.
 
 The harness does not choose or apply an approved provider-quality threshold.
 `QualityThresholds` defaults are empty and marked

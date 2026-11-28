@@ -37,14 +37,24 @@ class IncomingCallActivity : Activity() {
 
     companion object {
 
+        @Volatile
         private var currentCall: Call? = null
+
+        @Volatile
         private var currentActivity: IncomingCallActivity? = null
 
+        // Called by EchoCallService with the most relevant live call.
         fun setCall(call: Call) {
+            val switched = currentCall !== call
             currentCall = call
 
             currentActivity?.runOnUiThread {
-                currentActivity?.refreshFromCall()
+                val activity = currentActivity ?: return@runOnUiThread
+                if (switched) {
+                    activity.stopTimer()
+                }
+                activity.refreshFromCall()
+                activity.handleCallState(call.state)
             }
         }
 

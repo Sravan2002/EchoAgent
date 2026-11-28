@@ -153,12 +153,12 @@ class CallHistoryService {
   Future<List<CallTranscript>> loadTranscripts() async {
     final remoteRepository = this.remoteRepository;
     if (remoteRepository != null) {
-      final localManual = (await _loadLocalTranscripts())
-          .where((transcript) => transcript.isManualEntry)
+      final localOnly = (await _loadLocalTranscripts())
+          .where((transcript) => transcript.isLocalOnly)
           .toList();
       final sessions = await remoteRepository.listSessions();
       final byId = <String, CallTranscript>{
-        for (final transcript in localManual) transcript.id: transcript,
+        for (final transcript in localOnly) transcript.id: transcript,
         for (final transcript in sessions) transcript.id: transcript,
       };
       final transcripts = byId.values.toList();
@@ -212,7 +212,7 @@ class CallHistoryService {
 
   Future<void> saveTranscript(CallTranscript transcript) async {
     final remoteRepository = this.remoteRepository;
-    if (remoteRepository != null && !transcript.isManualEntry) {
+    if (remoteRepository != null && !transcript.isLocalOnly) {
       if (!transcript.isSupportedBackendSource) {
         throw const CallHistoryRepositoryException(
           'This call source is not supported by the history API.',
@@ -238,7 +238,7 @@ class CallHistoryService {
     if (remoteRepository != null) {
       final local = await _loadLocalTranscripts();
       final localMatches = local.where((item) => item.id == id).toList();
-      if (localMatches.isNotEmpty && localMatches.first.isManualEntry) {
+      if (localMatches.isNotEmpty && localMatches.first.isLocalOnly) {
         local.removeWhere((item) => item.id == id);
         await _saveAll(local);
         return;

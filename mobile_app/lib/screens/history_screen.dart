@@ -4,9 +4,12 @@ import '../models/call_transcript.dart';
 import '../services/call_history_service.dart';
 
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key, this.historyService});
+  const HistoryScreen({super.key, this.historyService, this.refresh});
 
   final CallHistoryService? historyService;
+
+  /// When notified, the list reloads (e.g. a call log record was written).
+  final Listenable? refresh;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -22,7 +25,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void initState() {
     super.initState();
     _historyService = widget.historyService ?? CallHistoryService();
+    widget.refresh?.addListener(_onRefresh);
     _loadHistory();
+  }
+
+  @override
+  void dispose() {
+    widget.refresh?.removeListener(_onRefresh);
+    super.dispose();
+  }
+
+  void _onRefresh() {
+    if (mounted) _loadHistory();
   }
 
   Future<void> _loadHistory() async {
@@ -83,26 +97,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       child: Text(
                         transcript.contactName ??
                             transcript.phoneNumber ??
-                            'Transcript details',
+                            (transcript.isCallLog
+                                ? 'Unknown number'
+                                : 'Transcript details'),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
-                    IconButton(
-                      key: Key('editTranscript-${transcript.id}'),
-                      tooltip:
-                          _historyService.usesRemoteRepository &&
-                              !transcript.isManualEntry
-                          ? 'Create local manual copy'
-                          : 'Edit transcript',
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _openEditor(transcript: transcript);
-                      },
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
+                    if (!transcript.isCallLog)
+                      IconButton(
+                        key: Key('editTranscript-${transcript.id}'),
+                        tooltip:
+                            _historyService.usesRemoteRepository &&
+                                !transcript.isManualEntry
+                            ? 'Create local manual copy'
+                            : 'Edit transcript',
+                        onPressed: () {
+                          Navigator.pop(context);
+                          _openEditor(transcript: transcript);
+                        },
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
                     IconButton(
                       key: Key('deleteTranscript-${transcript.id}'),
-                      tooltip: 'Delete transcript',
+                      tooltip: transcript.isCallLog
+                          ? 'Delete call record'
+                          : 'Delete transcript',
                       onPressed: () async {
                         Navigator.pop(context);
                         await _confirmDelete(transcript);
@@ -117,19 +136,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(_sourceStatus(transcript)),
-                if (transcript.phoneNumber != null) ...[
+                if (transcript.phoneNumber != null &&
+                    !transcript.isCallLog) ...[
                   const SizedBox(height: 4),
                   SelectableText(transcript.phoneNumber!),
                 ],
                 const Divider(height: 24),
-                Expanded(
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      transcript.transcript,
-                      key: const Key('transcriptDetailsText'),
+                if (transcript.isCallLog)
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: _CallLogDetails(
+                        transcript: transcript,
+                        durationLabel: _durationLabel(transcript),
+                      ),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        transcript.transcript,
+                        key: const Key('transcriptDetailsText'),
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -142,10 +172,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete transcript?'),
+        title: Text(
+          transcript.isCallLog ? 'Delete call record?' : 'Delete transcript?',
+        ),
         content: Text(
-          'This transcript will be removed from '
-          '${_historyService.usesRemoteRepository && !transcript.isManualEntry ? 'the configured server' : 'this device'}.',
+          'This ${transcript.isCallLog ? 'call record' : 'transcript'} will be removed from '
+          '${_historyService.usesRemoteRepository && !transcript.isLocalOnly ? 'the configured server' : 'this device'}.',
         ),
         actions: [
           TextButton(
@@ -224,6 +256,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   String _sourceStatus(CallTranscript transcript) {
+    if (transcript.isCallLog) {
+      return 'Call log · ${_callOutcomeLabel(transcript)}';
+    }
     final source = transcript.source?.toLowerCase();
     final sourceLabel = switch (source) {
       'manual' || null => 'Manual entry',
@@ -242,6 +277,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ? 'manually entered'
         : normalizedStatus.replaceAll('_', ' ');
     return '$sourceLabel${status == null ? '' : ' · ${status[0].toUpperCase()}${status.substring(1)}'}';
+  }
+
+  String? _durationLabel(CallTranscript transcript) {
+    final seconds = transcript.durationSeconds;
+    if (seconds == null) return null;
+    final minutes = seconds ~/ 60;
+    final rest = (seconds % 60).toString().padLeft(2, '0');
+    return minutes == 0 ? '${seconds}s' : '${minutes}m ${rest}s';
   }
 
   @override
@@ -293,11 +336,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       _historyService.usesRemoteRepository
                           ? 'Using the explicitly configured authenticated '
                                 'call-history repository. Recorded call sessions '
-                                'are sent to its server; manual entries remain '
-                                'on this device and are labeled as manual.'
-                          : 'Transcripts are stored locally on this device in app '
-                                'preferences and are not sent over the network. '
-                                'Shared storage is not encrypted.',
+                                'are sent to its server; manual entries and '
+                                'phone call-log entries remain on this device. '
+                                'Call audio is not transcribed.'
+                          : 'Transcripts and call-log entries (number, time, '
+                                'duration) are stored locally on this device in '
+                                'app preferences and are not sent over the '
+                                'network. Call audio is not recorded or '
+                                'transcribed. Shared storage is not encrypted.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSecondaryContainer,
                       ),
@@ -368,9 +414,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Text(
                 _historyService.usesRemoteRepository
                     ? 'Call transcription is not connected yet. You can manually '
-                          'add or paste a local manual entry.'
+                          'add or paste a local manual entry. Calls placed or '
+                          'received through EchoAgent appear here as call-log '
+                          'entries without a transcript.'
                     : 'Call transcription is not connected yet. You can manually '
-                          'add or paste a transcript to keep a local record here.',
+                          'add or paste a transcript to keep a local record here. '
+                          'Calls placed or received through EchoAgent appear here '
+                          'as call-log entries without a transcript.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyLarge,
               ),
@@ -393,6 +443,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       separatorBuilder: (context, index) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final transcript = _transcripts[index];
+        if (transcript.isCallLog) return _buildCallLogTile(theme, transcript);
         final title =
             transcript.contactName ?? transcript.phoneNumber ?? 'Untitled call';
         return Card(
@@ -427,6 +478,144 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCallLogTile(ThemeData theme, CallTranscript transcript) {
+    final number = transcript.phoneNumber;
+    final title =
+        transcript.contactName ??
+        (number == null ? 'Unknown number' : maskPhoneNumber(number));
+    final duration = _durationLabel(transcript);
+    final color = _callIsProblem(transcript)
+        ? theme.colorScheme.error
+        : theme.colorScheme.primary;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        key: Key('transcriptTile-${transcript.id}'),
+        onTap: () => _showDetails(transcript),
+        leading: CircleAvatar(
+          backgroundColor: color.withValues(alpha: 0.15),
+          child: Icon(
+            _callIcon(transcript),
+            color: color,
+            semanticLabel: _callOutcomeLabel(transcript),
+          ),
+        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_formatDate(transcript.createdAt)),
+              const SizedBox(height: 4),
+              Text(
+                duration == null
+                    ? _callOutcomeLabel(transcript)
+                    : '${_callOutcomeLabel(transcript)} · $duration',
+                style: theme.textTheme.bodySmall?.copyWith(color: color),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Call log only · audio not transcribed',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        isThreeLine: true,
+        trailing: const Icon(Icons.chevron_right),
+      ),
+    );
+  }
+}
+
+bool _callIsProblem(CallTranscript transcript) =>
+    const {'missed', 'rejected', 'failed', 'busy'}.contains(transcript.status);
+
+String _callOutcomeLabel(CallTranscript transcript) {
+  final incoming = transcript.direction == 'incoming';
+  switch (transcript.status) {
+    case 'missed':
+      return 'Missed call';
+    case 'rejected':
+      return incoming ? 'Declined call' : 'Rejected call';
+    case 'busy':
+      return 'Busy';
+    case 'failed':
+      return 'Call failed';
+    case 'cancelled':
+      return 'Cancelled call';
+    case 'no_answer':
+      return 'No answer';
+    case 'completed':
+      return incoming ? 'Incoming call' : 'Outgoing call';
+    default:
+      return incoming ? 'Incoming call' : 'Outgoing call';
+  }
+}
+
+IconData _callIcon(CallTranscript transcript) {
+  final incoming = transcript.direction == 'incoming';
+  switch (transcript.status) {
+    case 'missed':
+      return Icons.call_missed;
+    case 'rejected':
+      return Icons.call_end;
+    case 'no_answer':
+    case 'cancelled':
+    case 'busy':
+    case 'failed':
+      return incoming ? Icons.call_missed : Icons.call_missed_outgoing;
+    default:
+      return incoming ? Icons.call_received : Icons.call_made;
+  }
+}
+
+class _CallLogDetails extends StatelessWidget {
+  const _CallLogDetails({
+    required this.transcript,
+    required this.durationLabel,
+  });
+
+  final CallTranscript transcript;
+  final String? durationLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final number = transcript.phoneNumber;
+    final direction = transcript.direction == 'incoming'
+        ? 'Incoming'
+        : 'Outgoing';
+    return Column(
+      key: const Key('callLogDetails'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Direction: $direction'),
+        const SizedBox(height: 4),
+        if (number != null) SelectableText('Number: $number'),
+        const SizedBox(height: 4),
+        Text('Duration: ${durationLabel ?? 'Not connected'}'),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            'Call audio is not recorded or transcribed. This entry only '
+            'records that the call happened and stays on this device.',
+            key: const Key('callLogNoTranscriptNote'),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSecondaryContainer,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

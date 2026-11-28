@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,16 +9,36 @@ import 'services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  startEchoAgent();
+}
 
-  // Initialize EchoAgent notifications
-  await NotificationService.instance.initialize();
-
+/// Starts the app immediately. Notification setup runs in the background so a
+/// slow or failing plugin can never block or abort launch.
+void startEchoAgent({Future<void> Function()? initializeNotifications}) {
   runApp(
     ChangeNotifierProvider(
       create: (_) => ChatProvider(),
       child: const EchoAgentApp(),
     ),
   );
+
+  unawaited(
+    _initializeNotificationsSafely(
+      initializeNotifications ?? NotificationService.instance.initialize,
+    ),
+  );
+}
+
+Future<void> _initializeNotificationsSafely(
+  Future<void> Function() initialize,
+) async {
+  try {
+    await initialize();
+  } catch (error) {
+    // Only the error type is logged; messages may contain personal data.
+    // Initialization is retried when the user schedules a reminder.
+    debugPrint('Notification initialization failed: ${error.runtimeType}');
+  }
 }
 
 class EchoAgentApp extends StatelessWidget {

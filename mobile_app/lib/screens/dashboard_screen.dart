@@ -7,6 +7,8 @@ import 'travel_mode_screen.dart';
 import 'hospital_mode_screen.dart';
 import 'broadcast_mode_screen.dart';
 import 'call_setup_screen.dart';
+import 'dialer_screen.dart';
+import 'voice_command_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -58,6 +60,10 @@ class DashboardScreen extends StatelessWidget {
               // CALL AGENT
               // ==================================================
               _buildCallAgentCard(context),
+
+              const SizedBox(height: 12),
+
+              _buildDialerButton(context),
 
               const SizedBox(height: 30),
 
@@ -293,8 +299,9 @@ class DashboardScreen extends StatelessWidget {
   Widget _buildAiHeroCard(BuildContext context) {
     return GestureDetector(
       onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Voice Assistant is coming in V2 🎙️")),
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const VoiceCommandScreen()),
         );
       },
 
@@ -457,7 +464,7 @@ class DashboardScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "AI Call Assistant",
+                    "Phone & Calls",
                     style: TextStyle(
                       color: textPrimary,
                       fontSize: 17,
@@ -468,7 +475,7 @@ class DashboardScreen extends StatelessWidget {
                   SizedBox(height: 4),
 
                   Text(
-                    "Let EchoAgent handle your calls",
+                    "Phone app setup and call log",
                     style: TextStyle(color: textSecondary, fontSize: 12),
                   ),
                 ],
@@ -481,6 +488,37 @@ class DashboardScreen extends StatelessWidget {
               size: 17,
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================================
+  // DIALER ENTRY
+  // ==========================================================
+
+  Widget _buildDialerButton(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        key: const Key('openDialerButton'),
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DialerScreen()),
+          );
+        },
+        icon: const Icon(Icons.dialpad_rounded, size: 20),
+        label: const Text("Open dialer"),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF67E8F9),
+          side: BorderSide(
+            color: const Color(0xFF06B6D4).withValues(alpha: 0.35),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
         ),
       ),
     );

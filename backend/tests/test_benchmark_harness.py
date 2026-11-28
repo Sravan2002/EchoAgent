@@ -659,3 +659,105 @@ def test_unattributed_reference_speech_is_reported_as_ignored_der_time() -> None
     assert report["overall"]["der"][
         "ignored_unattributed_reference_speaker_seconds"
     ] == pytest.approx(0.5)
+
+
+def test_punctuation_only_word_records_remain_wer_units() -> None:
+    same = word_error_rate_tokens(["!"], ["!"])
+    assert (same.reference_units, same.hypothesis_units, same.errors) == (1, 1, 0)
+    assert same.rate == 0
+    deleted = word_error_rate_tokens(["hi", "!"], ["hi"])
+    assert (deleted.reference_units, deleted.deletions, deleted.rate) == (2, 1, 0.5)
+    inserted = word_error_rate_tokens(["hi"], ["hi", "?"])
+    assert (inserted.insertions, inserted.rate) == (1, 1.0)
+    assert word_error_rate_tokens(["!"], ["?"]).substitutions == 1
+    assert word_error_rate_tokens(["హాయ్,"], ["హాయ్"]).errors == 0
+
+
+def _single_english_sample(dataset, run, *, result, quality_pass, clip_id="clip-q"):
+    row = next(r for r in dataset.rows if r.speech_mode == SpeechMode.ENGLISH)
+    return BenchmarkSample(
+        clip_id=clip_id,
+        row_id=row.row_id,
+        pair_id=row.pair_id,
+        split=DatasetSplit.TEST,
+        speech_mode=row.speech_mode,
+        recording_condition=row.recording_condition,
+        delivery_speed=row.delivery_speed,
+        interaction_challenge=row.interaction_challenge,
+        reference_text="hello",
+        reference_words=(_gold_word(),),
+        audio_duration_seconds=2.0,
+        result=result,
+        quality_pass=quality_pass,
+        quality_rule_id="explicit-unapproved-fixture-rule" if quality_pass is not None else None,
+    )
+
+
+def test_quality_pass_counts_require_successful_result_like_denominators() -> None:
+    dataset = build_dataset_manifest(DEFAULT_PLANNING_CATALOG, DatasetSplit.TEST)
+    run = _run_manifest(dataset)
+    missing = _single_english_sample(dataset, run, result=None, quality_pass=True)
+    overall = score_dataset([missing], dataset, run)["overall"]
+    assert overall["counts"]["quality_pass_clips"] == 0
+    assert overall["counts"]["quality_pass_claimed_on_invalid_clips"] == 1
+    assert overall["denominators"]["quality_pass_clips"] == 0
+    assert overall["operations"]["quality_pass_audio_seconds"] == 0
+
+    failed_result = _result(run.run_id, "clip-q").model_copy(
+        update={
+            "status": "failed",
+            "words": (),
+            "speaker_ids": (),
+            "failure": FailureDetails(code=FailureCode.TIMEOUT, retryable=True),
+        }
+    )
+    failed = _single_english_sample(dataset, run, result=failed_result, quality_pass=True)
+    overall = score_dataset([failed], dataset, run)["overall"]
+    assert overall["counts"]["quality_pass_clips"] == 0
+    assert overall["counts"]["quality_pass_clips"] == overall["denominators"]["quality_pass_clips"]
+
+    ok = _single_english_sample(
+        dataset, run, result=_result(run.run_id, "clip-q"), quality_pass=True
+    )
+    overall = score_dataset([ok], dataset, run)["overall"]
+    assert overall["counts"]["quality_pass_clips"] == 1
+    assert overall["counts"]["quality_pass_claimed_on_invalid_clips"] == 0
+    assert overall["denominators"]["quality_pass_clips"] == 1
+
+
+def test_dataset_completeness_is_explicit_and_can_be_required() -> None:
+    dataset = build_dataset_manifest(DEFAULT_PLANNING_CATALOG, DatasetSplit.TEST)
+    run = _run_manifest(dataset)
+    sample = _single_english_sample(dataset, run, result=None, quality_pass=None)
+    report = score_dataset([sample], dataset, run)
+    completeness = report["dataset_completeness"]
+    assert completeness["complete"] is False
+    assert completeness["manifest_rows"] == len(dataset.rows)
+    assert completeness["supplied_clips"] == 1
+    assert completeness["missing_manifest_rows"] == len(dataset.rows) - 1
+    assert sample.row_id not in completeness["missing_row_ids"]
+    assert len(completeness["missing_row_ids"]) == len(dataset.rows) - 1
+    with pytest.raises(ValueError, match="dataset is incomplete"):
+        score_dataset([sample], dataset, run, require_complete=True)
+
+    row_ids = {r.row_id: r for r in dataset.rows}
+    full = [
+        sample.model_copy(
+            update={
+                "clip_id": f"clip-{index}",
+                "row_id": row.row_id,
+                "pair_id": row.pair_id,
+                "speech_mode": row.speech_mode,
+                "recording_condition": row.recording_condition,
+                "delivery_speed": row.delivery_speed,
+                "interaction_challenge": row.interaction_challenge,
+                "reference_words": (_gold_word().model_copy(
+                    update={"language": LanguageLabel.UNDETERMINED}
+                ),),
+            }
+        )
+        for index, row in enumerate(row_ids.values())
+    ]
+    complete = score_dataset(full, dataset, run, require_complete=True)
+    assert complete["dataset_completeness"]["complete"] is True
+    assert complete["dataset_completeness"]["missing_row_ids"] == []

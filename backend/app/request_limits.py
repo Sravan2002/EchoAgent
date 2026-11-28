@@ -152,6 +152,12 @@ class RequestBodyLimitMiddleware:
             await self._send_too_large(send)
             return
 
+        if self._is_bodyless_request(scope):
+            # Cheap reads never occupy a buffering slot, so slow provider
+            # calls or slow uploads cannot starve them.
+            await self.app(scope, self._empty_body_receive(receive), send)
+            return
+
         acquired_buffer_slot = self._buffer_slots.acquire(blocking=False)
         if not acquired_buffer_slot:
             await self._send_unavailable(send)
@@ -199,20 +205,50 @@ class RequestBodyLimitMiddleware:
                     }
                 ]
 
-            message_index = 0
-
-            async def replay_receive() -> Message:
-                nonlocal message_index
-                if message_index < len(messages):
-                    replayed_message = messages[message_index]
-                    message_index += 1
-                    return replayed_message
-                return await receive()
-
-            await self.app(scope, replay_receive, send)
         finally:
-            if acquired_buffer_slot:
-                self._buffer_slots.release()
+            # The slot bounds concurrent body buffering only; it is released
+            # before the application (and any slow provider call) runs.
+            self._buffer_slots.release()
+
+        message_index = 0
+
+        async def replay_receive() -> Message:
+            nonlocal message_index
+            if message_index < len(messages):
+                replayed_message = messages[message_index]
+                message_index += 1
+                return replayed_message
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
+
+    @staticmethod
+    def _is_bodyless_request(scope: Scope) -> bool:
+        if scope.get("method") not in {"GET", "HEAD", "OPTIONS"}:
+            return False
+        for name, value in scope.get("headers", []):
+            lowered = name.lower()
+            if lowered == b"transfer-encoding":
+                return False
+            if lowered == b"content-length" and value.strip().strip(b"0"):
+                return False
+        return True
+
+    @staticmethod
+    def _empty_body_receive(receive: Receive) -> Receive:
+        delivered_empty_body = False
+
+        async def receive_without_body() -> Message:
+            nonlocal delivered_empty_body
+            if not delivered_empty_body:
+                delivered_empty_body = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            while True:
+                message = await receive()
+                if message["type"] != "http.request":
+                    return message
+
+        return receive_without_body
 
     @staticmethod
     def _is_protected_route(scope: Scope) -> bool:

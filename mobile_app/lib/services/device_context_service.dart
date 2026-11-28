@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 class DeviceContext {
-  final int batteryPercentage;
+  final int? batteryPercentage;
   final String batteryStatus;
 
   final double? latitude;
@@ -16,7 +16,7 @@ class DeviceContext {
   final String? locationWarning;
 
   DeviceContext({
-    required this.batteryPercentage,
+    this.batteryPercentage,
     required this.batteryStatus,
     this.latitude,
     this.longitude,
@@ -80,112 +80,168 @@ class DeviceContext {
 // Device Context Service
 // ==========================================================
 
+class LocationFix {
+  const LocationFix({
+    required this.latitude,
+    required this.longitude,
+    this.accuracyInMeters,
+  });
+
+  final double latitude;
+  final double longitude;
+  final double? accuracyInMeters;
+}
+
+abstract class LocationSource {
+  Future<bool> isServiceEnabled();
+  Future<LocationPermission> checkPermission();
+  Future<LocationPermission> requestPermission();
+  Future<LocationFix> getCurrentLocation(Duration timeLimit);
+}
+
+class GeolocatorLocationSource implements LocationSource {
+  const GeolocatorLocationSource();
+
+  @override
+  Future<bool> isServiceEnabled() => Geolocator.isLocationServiceEnabled();
+
+  @override
+  Future<LocationPermission> checkPermission() => Geolocator.checkPermission();
+
+  @override
+  Future<LocationPermission> requestPermission() =>
+      Geolocator.requestPermission();
+
+  @override
+  Future<LocationFix> getCurrentLocation(Duration timeLimit) async {
+    final position = await Geolocator.getCurrentPosition(
+      locationSettings: LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: timeLimit,
+      ),
+    );
+    return LocationFix(
+      latitude: position.latitude,
+      longitude: position.longitude,
+      accuracyInMeters: position.accuracy,
+    );
+  }
+}
+
 class DeviceContextService {
-  final Battery _battery = Battery();
+  DeviceContextService({
+    Future<int> Function()? batteryLevelReader,
+    Future<BatteryState> Function()? batteryStateReader,
+    LocationSource? locationSource,
+    this.locationTimeout = defaultLocationTimeout,
+  }) : _batteryLevelReader = batteryLevelReader,
+       _batteryStateReader = batteryStateReader,
+       _locationSource = locationSource ?? const GeolocatorLocationSource();
+
+  // Upper bound for the whole location lookup (service check, permission
+  // prompt and GPS fix) so urgent messages are never held up by a slow GPS.
+  static const Duration defaultLocationTimeout = Duration(seconds: 8);
+
+  final Duration locationTimeout;
+  final LocationSource _locationSource;
+  final Future<int> Function()? _batteryLevelReader;
+  final Future<BatteryState> Function()? _batteryStateReader;
+  Battery? _battery;
+
+  Battery get _platformBattery => _battery ??= Battery();
 
   // ==========================================================
   // Get Device Context
   // ==========================================================
 
+  // Battery and location are read concurrently. This never throws: anything
+  // that cannot be read is left empty and described in the warning.
   Future<DeviceContext> getDeviceContext() async {
-    // ========================================================
-    // BATTERY
-    // ========================================================
+    final batteryFuture = _readBattery();
+    final locationFuture = _readLocation();
 
-    final batteryPercentage = await _battery.batteryLevel;
+    final battery = await batteryFuture;
+    final location = await locationFuture;
 
-    final batteryState = await _battery.batteryState;
-
-    String batteryStatus;
-
-    switch (batteryState) {
-      case BatteryState.charging:
-        batteryStatus = "Charging";
-        break;
-
-      case BatteryState.full:
-        batteryStatus = "Fully Charged";
-        break;
-
-      case BatteryState.discharging:
-        batteryStatus = "Not Charging";
-        break;
-
-      case BatteryState.connectedNotCharging:
-        batteryStatus = "Connected but Not Charging";
-        break;
-
-      case BatteryState.unknown:
-        batteryStatus = "Unknown";
-        break;
-    }
-
-    double? latitude;
-    double? longitude;
-    double? accuracyInMeters;
-    String? locationWarning;
-
-    try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-
-      if (!serviceEnabled) {
-        locationWarning = "Location services are disabled.";
-      } else {
-        var permission = await Geolocator.checkPermission();
-
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-
-        if (permission == LocationPermission.denied) {
-          locationWarning = "Location permission was denied.";
-        } else if (permission == LocationPermission.deniedForever) {
-          locationWarning = "Location permission is disabled for EchoAgent.";
-        } else {
-          final position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high,
-              timeLimit: Duration(seconds: 20),
-            ),
-          );
-
-          latitude = position.latitude;
-          longitude = position.longitude;
-          accuracyInMeters = position.accuracy;
-        }
-      }
-    } on TimeoutException {
-      locationWarning = "Location could not be determined in time.";
-    } on LocationServiceDisabledException {
-      locationWarning = "Location services are disabled.";
-    } on PermissionDeniedException {
-      locationWarning = "Location permission was denied.";
-    } on PlatformException catch (error) {
-      locationWarning =
-          "Location is unavailable: ${error.message ?? error.code}.";
-    }
-
-    // ========================================================
-    // CURRENT TIME
-    // ========================================================
-
-    final currentTime = DateTime.now();
-
-    // ========================================================
-    // CREATE DEVICE CONTEXT
-    // ========================================================
-
-    final deviceContext = DeviceContext(
-      batteryPercentage: batteryPercentage,
-      batteryStatus: batteryStatus,
-      latitude: latitude,
-      longitude: longitude,
-      accuracyInMeters: accuracyInMeters,
-      currentTime: currentTime,
-      locationWarning: locationWarning,
+    return DeviceContext(
+      batteryPercentage: battery.$1,
+      batteryStatus: battery.$2,
+      latitude: location.fix?.latitude,
+      longitude: location.fix?.longitude,
+      accuracyInMeters: location.fix?.accuracyInMeters,
+      currentTime: DateTime.now(),
+      locationWarning: location.warning,
     );
-
-    // ========================================================
-    return deviceContext;
   }
+
+  Future<(int?, String)> _readBattery() async {
+    try {
+      final level =
+          await (_batteryLevelReader ?? () => _platformBattery.batteryLevel)();
+      final state =
+          await (_batteryStateReader ?? () => _platformBattery.batteryState)();
+
+      final status = switch (state) {
+        BatteryState.charging => "Charging",
+        BatteryState.full => "Fully Charged",
+        BatteryState.discharging => "Not Charging",
+        BatteryState.connectedNotCharging => "Connected but Not Charging",
+        BatteryState.unknown => "Unknown",
+      };
+      return (level, status);
+    } catch (_) {
+      return (null, "Unknown");
+    }
+  }
+
+  Future<({LocationFix? fix, String? warning})> _readLocation() async {
+    try {
+      final fix = await _lookUpLocation().timeout(locationTimeout);
+      return (fix: fix, warning: null);
+    } on TimeoutException {
+      return (fix: null, warning: "Location could not be determined in time.");
+    } on _LocationUnavailable catch (error) {
+      return (fix: null, warning: error.message);
+    } on LocationServiceDisabledException {
+      return (fix: null, warning: "Location services are disabled.");
+    } on PermissionDeniedException {
+      return (fix: null, warning: "Location permission was denied.");
+    } on PlatformException catch (error) {
+      return (
+        fix: null,
+        warning: "Location is unavailable: ${error.message ?? error.code}.",
+      );
+    } catch (_) {
+      return (fix: null, warning: "Location is unavailable.");
+    }
+  }
+
+  Future<LocationFix> _lookUpLocation() async {
+    if (!await _locationSource.isServiceEnabled()) {
+      throw const _LocationUnavailable("Location services are disabled.");
+    }
+
+    var permission = await _locationSource.checkPermission();
+
+    if (permission == LocationPermission.denied) {
+      permission = await _locationSource.requestPermission();
+    }
+
+    if (permission == LocationPermission.denied) {
+      throw const _LocationUnavailable("Location permission was denied.");
+    }
+    if (permission == LocationPermission.deniedForever) {
+      throw const _LocationUnavailable(
+        "Location permission is disabled for EchoAgent.",
+      );
+    }
+
+    return _locationSource.getCurrentLocation(locationTimeout);
+  }
+}
+
+class _LocationUnavailable implements Exception {
+  const _LocationUnavailable(this.message);
+
+  final String message;
 }
