@@ -90,9 +90,13 @@ class _SplashScreenState extends State<SplashScreen>
 
     // ======================================================
     // MOVE TO MAIN SHELL
+    //
+    // The full animation sequence completes by roughly 1.6 s, so the
+    // shell opens shortly after instead of holding the user on the
+    // splash for an artificially long fixed delay.
     // ======================================================
 
-    Timer(const Duration(milliseconds: 3200), _openMainShell);
+    Timer(const Duration(milliseconds: 1900), _openMainShell);
   }
 
   Future<void> _startAnimations() async {
