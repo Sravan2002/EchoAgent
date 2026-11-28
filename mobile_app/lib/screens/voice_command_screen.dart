@@ -183,22 +183,19 @@ class _VoiceCommandScreenState extends State<VoiceCommandScreen> {
     return RegExp(r'[a-z0-9]').hasMatch(character);
   }
 
-  /// Whole-word keyword matching so short keywords such as 'dial' do not
-  /// match inside unrelated words (for example 'dialed'). The first
+  /// Keyword matching at a word start only. The keyword may continue with
+  /// more letters, so 'dial' matches 'open dialer' as well as 'dial', but
+  /// no longer matches inside unrelated words such as 'indial'. The first
   /// matching command in the command list wins, as before.
   _VoiceCommand? _match(String text) {
     final normalized = text.toLowerCase().trim();
     for (final command in _commands) {
       for (final keyword in command.keywords) {
         final index = normalized.indexOf(keyword);
-        if (index < 0) continue;
-        final beforeBoundary =
-            index == 0 || !_isWordCharacter(normalized[index - 1]);
-        final afterIndex = index + keyword.length;
-        final afterBoundary =
-            afterIndex == normalized.length ||
-            !_isWordCharacter(normalized[afterIndex]);
-        if (beforeBoundary && afterBoundary) return command;
+        if (index >= 0 &&
+            (index == 0 || !_isWordCharacter(normalized[index - 1]))) {
+          return command;
+        }
       }
     }
     return null;
