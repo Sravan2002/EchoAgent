@@ -20,13 +20,13 @@ from dataclasses import dataclass
 from openai import OpenAI
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+import app.config as app_config
 from app.call_pipeline.contracts import AnalysisResult
 from app.call_pipeline.models import ModeClassification, TranscriptSegment
 from app.call_pipeline.processing import (
     CallProcessingConfigurationError,
     CallProcessingFailedError,
 )
-from app.config import MODEL_NAME, OPENROUTER_API_KEY, OPENROUTER_BASE_URL
 
 
 logger = logging.getLogger(__name__)
@@ -73,22 +73,26 @@ class LlmAnalyzer:
         model: str | None = None,
         client: OpenAI | None = None,
     ) -> None:
-        resolved_api_key = api_key if api_key is not None else OPENROUTER_API_KEY
+        resolved_api_key = (
+            api_key if api_key is not None else app_config.OPENROUTER_API_KEY
+        )
         if not resolved_api_key:
             raise CallProcessingConfigurationError(
                 "No chat-completions API key is configured. Set "
                 "OPENROUTER_API_KEY so call analysis can reuse the existing "
                 "chat provider."
             )
-        self._model = model if model is not None else MODEL_NAME
-        resolved_base_url = base_url if base_url is not None else OPENROUTER_BASE_URL
+        self._model = model if model is not None else app_config.MODEL_NAME
+        resolved_base_url = (
+            base_url if base_url is not None else app_config.OPENROUTER_BASE_URL
+        )
         self._client = client or OpenAI(
             api_key=resolved_api_key, base_url=resolved_base_url
         )
 
     @classmethod
     def is_configured(cls) -> bool:
-        return bool(OPENROUTER_API_KEY)
+        return bool(app_config.OPENROUTER_API_KEY)
 
     def analyze(
         self,
