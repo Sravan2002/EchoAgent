@@ -19,13 +19,9 @@ from collections.abc import Sequence
 import openai
 from openai import OpenAI
 
+import app.config as app_config
 from app.call_pipeline.models import TranscriptSegment
 from app.call_pipeline.processing import CallProcessingConfigurationError
-from app.config import (
-    ECHOAGENT_TRANSCRIBE_API_KEY,
-    ECHOAGENT_TRANSCRIBE_BASE_URL,
-    ECHOAGENT_TRANSCRIBE_MODEL,
-)
 
 
 logger = logging.getLogger(__name__)
@@ -40,8 +36,8 @@ _SUPPORTED_MIME_TO_EXTENSION = {
     "audio/mpeg": "mp3",
     "audio/mp3": "mp3",
     "audio/mp4": "mp4",
-    "audio/m4a": "m4a",
-    "audio/x-m4a": "m4a",
+    "audio/m4a": "mp4",
+    "audio/x-m4a": "mp4",
     "audio/webm": "webm",
     "audio/ogg": "ogg",
     "audio/flac": "flac",
@@ -64,7 +60,9 @@ class WhisperTranscriber:
         client: OpenAI | None = None,
     ) -> None:
         resolved_api_key = (
-            api_key if api_key is not None else ECHOAGENT_TRANSCRIBE_API_KEY
+            api_key
+            if api_key is not None
+            else app_config.ECHOAGENT_TRANSCRIBE_API_KEY
         )
         if not resolved_api_key:
             raise CallProcessingConfigurationError(
@@ -75,9 +73,13 @@ class WhisperTranscriber:
                 "support audio transcription; point this at an endpoint "
                 "that does."
             )
-        self._model = model if model is not None else ECHOAGENT_TRANSCRIBE_MODEL
+        self._model = (
+            model if model is not None else app_config.ECHOAGENT_TRANSCRIBE_MODEL
+        )
         resolved_base_url = (
-            base_url if base_url is not None else ECHOAGENT_TRANSCRIBE_BASE_URL
+            base_url
+            if base_url is not None
+            else app_config.ECHOAGENT_TRANSCRIBE_BASE_URL
         )
         self._client = client or OpenAI(
             api_key=resolved_api_key, base_url=resolved_base_url
@@ -86,7 +88,7 @@ class WhisperTranscriber:
     @classmethod
     def is_configured(cls) -> bool:
         """Whether enough environment configuration exists to construct this."""
-        return bool(ECHOAGENT_TRANSCRIBE_API_KEY)
+        return bool(app_config.ECHOAGENT_TRANSCRIBE_API_KEY)
 
     def transcribe(
         self, audio: bytes, audio_mime_type: str
