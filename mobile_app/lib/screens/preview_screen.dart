@@ -5,6 +5,7 @@ import '../models/contact_model.dart';
 import '../services/api_service.dart';
 import '../services/notification_service.dart';
 import '../services/text_to_speech_service.dart';
+import '../widgets/message_dictation_button.dart';
 
 class PreviewScreen extends StatefulWidget {
   final String message;
@@ -1106,7 +1107,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
                                 ),
                               ),
                             ),
-                          if (!isEditing)
+                          MessageDictationButton(
+                            messageController: messageController,
+                            color: modeColor,
+                          ),
+if (!isEditing)
                             IconButton(
                               onPressed: currentMessage.isEmpty
                                   ? null
