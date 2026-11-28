@@ -74,6 +74,38 @@ web_modules/
 .cache
 .parcel-cache
 
+# Local call-history data
+backend/app/call_history.sqlite3
+backend/app/call_history.sqlite3-shm
+backend/app/call_history.sqlite3-wal
+backend/data/
+
+# VS Code
+.vscode/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Flutter and Dart
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.gradle/
+**/ephemeral/
+.idea/
+*.iml
+local.properties
+GeneratedPluginRegistrant.*
+generated_plugin_registrant.*
+generated_plugins.cmake
+Generated.xcconfig
+flutter_export_environment.sh
+
 # Next.js build output
 .next
 out

@@ -52,7 +52,6 @@ The backend is designed with separate components for transcription, analysis, an
 | Android | Kotlin |
 | Backend | Python, FastAPI |
 | AI Integration | OpenAI-compatible APIs, OpenRouter |
-| Agent Frameworks | LangChain, LangGraph |
 | Database | SQLite |
 | Speech Processing | STT provider integration architecture |
 | Voice | ElevenLabs (explored) |
@@ -88,7 +87,7 @@ This is an ongoing project, and I'm developing it in stages.
 | 5 | Backend authentication and security improvements |
 | 6 | Speech-to-text evaluation and benchmark development |
 
-The backend currently has a growing automated test suite. At the latest Phase 5 checkpoint, 86 backend tests were passing.
+The backend currently has 99 passing automated tests plus 17 benchmark subtests.
 
 ## What's Next?
 
@@ -122,8 +121,7 @@ The repository contains the mobile application, backend, and supporting developm
 ```text
 EchoAgent/
 ├── backend/
-├── mobile/
-├── docs/
+├── mobile_app/
 ├── .gitignore
 └── README.md
 ```
@@ -134,13 +132,13 @@ EchoAgent/
 
 ```bash
 cd backend
-python -m venv .venv
+python -m venv venv
 ```
 
 Activate the environment on Windows:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
+.\venv\Scripts\Activate.ps1
 ```
 
 Install dependencies:
@@ -149,7 +147,12 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-Configure the required environment variables using the backend's `.env.example` file, then start the application using the configured FastAPI entry point.
+Configure the local environment and start FastAPI:
+
+```powershell
+Copy-Item .env.example .env
+.\venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
 
 API documentation is available at:
 
@@ -158,12 +161,12 @@ API documentation is available at:
 ### Mobile Application
 
 ```bash
-cd mobile
+cd mobile_app
 flutter pub get
 flutter run
 ```
 
-*These instructions may need minor adjustments depending on the current repository structure and backend configuration.*
+Backend-specific documentation and benchmark specifications are under `backend/docs/`.
 
 ## About
 
@@ -172,4 +175,3 @@ EchoAgent is an independent project that I'm developing to explore how AI can be
 The project is still evolving, and I'll keep updating this repository as new features and integrations are developed.
 
 **GitHub:** [Sravan2002](https://github.com/Sravan2002)
-

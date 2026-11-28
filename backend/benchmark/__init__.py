@@ -1,0 +1,78 @@
+"""Isolated synthetic STT benchmark schemas and planning fixtures."""
+
+from .dataset import (
+    DEFAULT_PLANNING_CATALOG,
+    DatasetManifest,
+    DatasetManifestRow,
+    PlanningCatalog,
+    build_dataset_manifest,
+    build_planning_catalog,
+    validate_manifest_against_catalog,
+)
+from .manifest import (
+    AudioPreparationConfig,
+    MetricConfiguration,
+    QualityThresholds,
+    RunManifest,
+)
+from .normalization import (
+    NORMALIZATION_VERSION,
+    normalize_code_switch_text,
+    normalize_english_text,
+    normalize_scoring_text,
+    normalize_telugu_text,
+)
+from .models import (
+    Adjudication,
+    Annotation,
+    DatasetSplit,
+    FailureCode,
+    FailureDetails,
+    GoldAnnotationRecord,
+    LanguageLabel,
+    NonSpeechEvent,
+    OverlapGroup,
+    ProviderAttempt,
+    ProviderMetadata,
+    ResultEnvelope,
+    SpeechMode,
+    WordAnnotation,
+    WordResult,
+)
+from .report import BenchmarkSample, score_dataset
+
+__all__ = [
+    "DEFAULT_PLANNING_CATALOG",
+    "AudioPreparationConfig",
+    "BenchmarkSample",
+    "Adjudication",
+    "Annotation",
+    "DatasetSplit",
+    "DatasetManifest",
+    "DatasetManifestRow",
+    "FailureCode",
+    "FailureDetails",
+    "GoldAnnotationRecord",
+    "LanguageLabel",
+    "NonSpeechEvent",
+    "OverlapGroup",
+    "PlanningCatalog",
+    "MetricConfiguration",
+    "NORMALIZATION_VERSION",
+    "ProviderMetadata",
+    "ProviderAttempt",
+    "ResultEnvelope",
+    "RunManifest",
+    "QualityThresholds",
+    "SpeechMode",
+    "WordAnnotation",
+    "WordResult",
+    "build_planning_catalog",
+    "build_dataset_manifest",
+    "normalize_code_switch_text",
+    "normalize_english_text",
+    "normalize_scoring_text",
+    "normalize_telugu_text",
+    "score_dataset",
+    "validate_manifest_against_catalog",
+]

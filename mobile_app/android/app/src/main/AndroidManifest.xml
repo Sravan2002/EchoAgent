@@ -1,0 +1,198 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- ================================================== -->
+    <!-- Permissions -->
+    <!-- ================================================== -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Phone / Call -->
+    <uses-permission
+        android:name="android.permission.READ_PHONE_STATE" />
+
+    <!-- Contacts -->
+    <uses-permission
+        android:name="android.permission.READ_CONTACTS" />
+
+    <!-- Boot -->
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Location Permissions -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- ================================================== -->
+    <!-- Voice / Speech Recognition -->
+    <!-- ================================================== -->
+
+    <uses-permission
+        android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- ================================================== -->
+    <!-- Required by Flutter for text processing -->
+    <!-- ================================================== -->
+
+    <queries>
+
+        <intent>
+            <action
+                android:name="android.intent.action.PROCESS_TEXT" />
+
+            <data android:mimeType="text/plain" />
+        </intent>
+
+    </queries>
+
+    <!-- ================================================== -->
+    <!-- Application -->
+    <!-- ================================================== -->
+
+    <application
+        android:name="${applicationName}"
+        android:label="mobile_app"
+        android:icon="@mipmap/ic_launcher">
+
+        <!-- ================================================== -->
+        <!-- Main Activity -->
+        <!-- ================================================== -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+
+            <!-- Normal app launch -->
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.MAIN" />
+
+                <category
+                    android:name="android.intent.category.LAUNCHER" />
+
+            </intent-filter>
+
+            <!-- ================================================== -->
+            <!-- Default Phone / Dialer -->
+            <!-- ================================================== -->
+
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.DIAL" />
+
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+
+            </intent-filter>
+
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.DIAL" />
+
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+
+                <data
+                    android:scheme="tel" />
+
+            </intent-filter>
+
+        </activity>
+
+        <!-- ================================================== -->
+        <!-- Incoming Call Activity -->
+        <!-- ================================================== -->
+
+        <activity
+            android:name=".IncomingCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
+
+        <!-- ================================================== -->
+        <!-- EchoAgent Call Service -->
+        <!-- ================================================== -->
+
+        <service
+            android:name=".EchoCallService"
+            android:permission="android.permission.BIND_INCALL_SERVICE"
+            android:exported="true">
+
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
+                android:value="true" />
+
+            <intent-filter>
+
+                <action
+                    android:name="android.telecom.InCallService" />
+
+            </intent-filter>
+
+        </service>
+
+        <!-- ================================================== -->
+        <!-- Scheduled Notifications -->
+        <!-- ================================================== -->
+
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false" />
+
+        <!-- ================================================== -->
+        <!-- Restore Notifications After Reboot / Update -->
+        <!-- ================================================== -->
+
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.BOOT_COMPLETED" />
+
+                <action
+                    android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+
+                <action
+                    android:name="android.intent.action.QUICKBOOT_POWERON" />
+
+            </intent-filter>
+
+        </receiver>
+
+        <!-- ================================================== -->
+        <!-- Flutter Embedding -->
+        <!-- ================================================== -->
+
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+
+    </application>
+
+</manifest>
