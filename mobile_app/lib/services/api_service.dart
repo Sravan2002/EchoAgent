@@ -98,7 +98,8 @@ class ApiService {
 
   /// The backend returns 503 both when the AI provider is rate limited and
   /// when authentication is disabled or misconfigured. These need different
-  /// user messages, so inspect the response body to tell them apart.
+  /// user messages, so inspect the response body to tell them apart without
+  /// exposing its contents to the user.
   String _messageFor503(http.Response response) {
     try {
       final data = jsonDecode(response.body);
@@ -137,7 +138,8 @@ class ApiService {
       response.statusCode == 429
           ? 'The AI message provider is temporarily busy. Please wait a '
                 'minute and try again.'
-          : 'Failed to get a response. Please try again.',
+          : 'Failed to get response (status: ${response.statusCode}). '
+                'Please try again.',
     );
   }
 
