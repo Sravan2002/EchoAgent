@@ -120,6 +120,12 @@ class _MessageDictationButtonState extends State<MessageDictationButton> {
       key: const Key('messageDictationButton'),
       tooltip: _isDictating ? 'Stop dictation' : 'Dictate message',
       onPressed: _toggleDictation,
+      constraints: const BoxConstraints.tightFor(
+        width: 42,
+        height: 42,
+      ),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
       icon: Icon(
         _isDictating ? Icons.stop_rounded : Icons.mic_rounded,
         color: _isDictating ? const Color(0xFFEF4444) : widget.color,
